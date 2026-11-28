@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <link rel="icon" href="data:," />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>Kota Bebas — Sandbox Kota Top-Down</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -210,6 +211,7 @@
     <button class="btn" id="btnEnter">Masuk / Keluar Mobil (E)</button>
     <button class="btn" id="btnRestart">Ulang</button>
     <button class="btn" id="btnSound">Suara: Nyala</button>
+    <button class="btn" id="btnMusic">Musik: Nyala</button>
   </div>
   <p class="hint"><b>Keyboard:</b> WASD / Panah untuk bergerak &bull; <b>E</b> naik/turun mobil &bull; <b>P / Esc</b> jeda &bull; Di HP gunakan pad sentuh yang muncul saat bermain.</p>
   <footer>Game orisinal terinspirasi genre sandbox kota — dibuat untuk dimainkan langsung di browser, tanpa install.</footer>
@@ -274,6 +276,83 @@ function beep(f,d,type,v){
     g.gain.exponentialRampToValueAtTime(0.0001,AC.currentTime+(d||0.09));
     o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime+(d||0.09));
   }catch(e){}
+}
+/* ---------- background music: original chiptune generated with WebAudio ---------- */
+var musicOn=true, musicGain=null, noiseBuf=null;
+var MUS={playing:false,timer:null,step:0,nextTime:0,tempo:94};
+/* Night-city groove in A minor: Am9 - Fmaj7 - Cmaj7 - G7, each chord lasts 2 bars */
+var MCHORDS=[
+  {bass:45,tones:[57,60,64,71]},
+  {bass:41,tones:[53,57,60,64]},
+  {bass:48,tones:[55,60,64,71]},
+  {bass:43,tones:[55,59,62,65]}
+];
+var MBASS=[1,0,0,1,0,0,1,0,1,0,0,1,0,0,1,0];
+var MLEAD={0:[76,3],4:[72,2],6:[74,2],8:[76,4],20:[79,2],24:[76,3],28:[74,2],
+  32:[77,3],36:[76,2],40:[72,4],52:[81,2],56:[79,2],60:[76,2],
+  64:[76,3],68:[79,2],72:[81,4],84:[79,2],88:[76,3],92:[74,2],
+  96:[74,3],100:[71,2],104:[74,4],116:[72,2],120:[71,2],124:[69,4]};
+function mfreq(m){ return 440*Math.pow(2,(m-69)/12); }
+function mnote(midi,t,dur,type,vol){
+  var o=AC.createOscillator(), g=AC.createGain();
+  o.type=type; o.frequency.value=mfreq(midi);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(musicGain); o.start(t); o.stop(t+dur+0.05);
+}
+function mnoise(t,vol,freq,dur){
+  if(!noiseBuf){
+    noiseBuf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.15),AC.sampleRate);
+    var d=noiseBuf.getChannelData(0); for(var i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  }
+  var src=AC.createBufferSource(); src.buffer=noiseBuf; src.loop=true;
+  var f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=freq; f.Q.value=0.9;
+  var g=AC.createGain();
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(f); f.connect(g); g.connect(musicGain);
+  src.start(t); src.stop(t+dur+0.03);
+}
+function mkick(t){
+  var o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine';
+  o.frequency.setValueAtTime(130,t); o.frequency.exponentialRampToValueAtTime(42,t+0.12);
+  g.gain.setValueAtTime(0.5,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);
+  o.connect(g); g.connect(musicGain); o.start(t); o.stop(t+0.2);
+}
+function scheduleStep(s,t){
+  var bar=Math.floor(s/16), sb=s%16, ch=MCHORDS[Math.floor(bar/2)%4];
+  var spb=60/MUS.tempo/4;
+  if(sb===0||sb===8) mkick(t);
+  if(sb===4||sb===12) mnoise(t,0.16,1800,0.11);
+  if(sb%2===0) mnoise(t,sb%4===2?0.07:0.045,8000,0.04);
+  if(MBASS[sb]) mnote(ch.bass+(sb===14?12:0),t,spb*2.6,'triangle',0.34);
+  if(sb%2===0){ var ti=(s/2+bar)%4; mnote(ch.tones[ti]+12,t,spb*3.2,'sine',0.055); }
+  if(sb%4===2){ mnote(ch.tones[Math.floor(sb/4)%4],t,spb*1.8,'triangle',0.05); }
+  var L=MLEAD[s]; if(L) mnote(L[0],t,spb*L[1]*0.95,'square',0.085);
+}
+function musTick(){
+  if(!AC) return;
+  var spb=60/MUS.tempo/4;
+  while(MUS.nextTime<AC.currentTime+0.12){
+    try{ scheduleStep(MUS.step,MUS.nextTime); }catch(e){}
+    MUS.nextTime+=spb; MUS.step=(MUS.step+1)%128;
+  }
+}
+function startMusic(fromTop){
+  try{
+    if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)();
+    if(!musicGain){ musicGain=AC.createGain(); musicGain.gain.value=musicOn?0.16:0; musicGain.connect(AC.destination); }
+    if(AC.state==='suspended') AC.resume();
+    if(MUS.playing) return;
+    if(fromTop) MUS.step=0;
+    MUS.playing=true; MUS.nextTime=AC.currentTime+0.08;
+    MUS.timer=setInterval(musTick,27);
+  }catch(e){}
+}
+function stopMusic(){
+  MUS.playing=false;
+  if(MUS.timer){ clearInterval(MUS.timer); MUS.timer=null; }
 }
 /* ---------- state ---------- */
 var BEST_KEY='kota-bebas-best';
@@ -382,13 +461,14 @@ function startGame(){
   ovStart.hidden=true; ovOver.hidden=true; ovPause.hidden=true;
   touchPad.classList.toggle('on', isTouch());
   beep(660,0.1,'square',0.05); setTimeout(function(){beep(880,0.12,'square',0.05);},110);
+  startMusic(true);
 }
 function togglePause(){
-  if(state==='play'){ state='pause'; ovPause.hidden=false; }
-  else if(state==='pause'){ state='play'; ovPause.hidden=true; }
+  if(state==='play'){ state='pause'; ovPause.hidden=false; stopMusic(); }
+  else if(state==='pause'){ state='play'; ovPause.hidden=true; startMusic(false); }
 }
 function gameOver(){
-  state='over'; saveBest();
+  state='over'; saveBest(); stopMusic();
   document.getElementById('finalScore').textContent=score;
   document.getElementById('finalCoins').textContent=coinCount;
   document.getElementById('finalPacks').textContent=packs;
@@ -407,6 +487,11 @@ document.getElementById('btnEnter').addEventListener('click',tryEnterCar);
 document.getElementById('btnEnterTouch').addEventListener('click',tryEnterCar);
 document.getElementById('btnSound').addEventListener('click',function(){
   soundOn=!soundOn; this.textContent='Suara: '+(soundOn?'Nyala':'Mati'); if(soundOn) beep(700,0.07);
+});
+document.getElementById('btnMusic').addEventListener('click',function(){
+  musicOn=!musicOn; this.textContent='Musik: '+(musicOn?'Nyala':'Mati');
+  if(musicGain&&AC){ try{ musicGain.gain.setTargetAtTime(musicOn?0.16:0,AC.currentTime,0.05); }catch(e){} }
+  if(musicOn&&state==='play') startMusic(false);
 });
 document.getElementById('bestStart').textContent=best;
 /* ---------- update ---------- */
